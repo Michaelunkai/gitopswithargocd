@@ -1,0 +1,203 @@
+# AlertManager Slack Configuration
+
+# Secret for Slack webhook URL
+apiVersion: v1
+kind: Secret
+metadata:
+  name: slack-webhook-url
+  namespace: monitoring  # or argocd namespace
+type: Opaque
+data:
+  webhook-url: <base64-encoded-slack-webhook-url>
+
+---
+# AlertManager configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertmanager-config
+  namespace: monitoring
+data:
+  alertmanager.yml: |
+    global:
+      slack_api_url: 'https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK'
+    
+    route:
+      group_by: ['alertname', 'cluster', 'service']
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 12h
+      receiver: 'slack-notifications'
+      routes:
+        - match:
+            severity: critical
+          receiver: 'slack-notifications'
+        - match:
+            alertname: ArgoCDSyncStatus
+          receiver: 'argocd-notifications'
+        - match:
+            alertname: ArgoCDHealthStatus
+          receiver: 'argocd-notifications'
+    
+    receivers:
+    - name: 'slack-notifications'
+      slack_configs:
+      - channel: '#argocd-alerts'
+        send_resolved: true
+        title: '{{ .CommonAnnotations.summary }}'
+        text: '{{ .CommonAnnotations.description }}\n{{ range .Alerts }}{{ .Labels.name }} in namespace {{ .Labels.namespace }}\n{{ end }}'
+        icon_url: https://avatars3.githubusercontent.com/u/30269780?s=200&v=4
+    - name: 'argocd-notifications'
+      slack_configs:
+      - channel: '#argocd-alerts'
+        send_resolved: true
+        title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}'
+        text: >-
+          {{ range .Alerts }}
+            *Application:* {{ .Labels.name }}  
+            *Namespace:* {{ .Labels.namespace }}  
+            *Description:* {{ .Annotations.description }}  
+            *Details:* {{ .Labels | join "," }}
+          {{ end }}
+        icon_url: https://avatars3.githubusercontent.com/u/30269780?s=200&v=4
+
+---
+# ArgoCD Notification Configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-notifications-cm
+  namespace: argocd
+data:
+  # Define notification templates
+  template.app-deployed: |
+    email:
+      subject: Application {{.app.metadata.name}} has been successfully deployed
+    message: |
+      Application {{.app.metadata.name}} has been successfully deployed.
+      Revision: {{.app.status.operationState.syncResult.revision}}
+    slack:
+      attachments: |
+        [{
+          "title": "{{.app.metadata.name}} has been successfully deployed",
+          "color": "#18be52",
+          "fields": [
+          {
+            "title": "Revision",
+            "value": "{{.app.status.operationState.syncResult.revision}}",
+            "short": true
+          }]
+        }]
+  template.app-health-degraded: |
+    email:
+      subject: Application {{.app.metadata.name}} has degraded health
+    message: |
+      Application {{.app.metadata.name}} has degraded health.
+      Sync status: {{.app.status.sync.status}}
+      Health status: {{.app.status.health.status}}
+    slack:
+      attachments: |
+        [{
+          "title": "{{.app.metadata.name}} has degraded health",
+          "color": "#f44336",
+          "fields": [
+          {
+            "title": "Sync Status",
+            "value": "{{.app.status.sync.status}}",
+            "short": true
+          },
+          {
+            "title": "Health Status",
+            "value": "{{.app.status.health.status}}",
+            "short": true
+          }]
+        }]
+  template.app-sync-status-unknown: |
+    email:
+      subject: Application {{.app.metadata.name}} sync status is unknown
+    message: |
+      Application {{.app.metadata.name}} sync status is unknown.
+      Sync status: {{.app.status.sync.status}}
+    slack:
+      attachments: |
+        [{
+          "title": "{{.app.metadata.name}} sync status is unknown",
+          "color": "#f44336",
+          "fields": [
+          {
+            "title": "Sync Status",
+            "value": "{{.app.status.sync.status}}",
+            "short": true
+          }]
+        }]
+  template.app-sync-succeeded: |
+    email:
+      subject: Application {{.app.metadata.name}} sync succeeded
+    message: |
+      Application {{.app.metadata.name}} has been successfully synchronized
+      Revision: {{.app.status.operationState.syncResult.revision}}
+    slack:
+      attachments: |
+        [{
+          "title": "{{.app.metadata.name}} sync succeeded",
+          "color": "#18be52",
+          "fields": [
+          {
+            "title": "Revision",
+            "value": "{{.app.status.operationState.syncResult.revision}}",
+            "short": true
+          }]
+        }]
+  template.app-sync-failed: |
+    email:
+      subject: Application {{.app.metadata.name}} sync failed
+    message: |
+      Application {{.app.metadata.name}} synchronization failed.
+      Error: {{.app.status.operationState.phase}}
+      Revision: {{.app.status.operationState.syncResult.revision}}
+    slack:
+      attachments: |
+        [{
+          "title": "{{.app.metadata.name}} sync failed",
+          "color": "#f44336",
+          "fields": [
+          {
+            "title": "Error",
+            "value": "{{.app.status.operationState.phase}}",
+            "short": true
+          },
+          {
+            "title": "Revision",
+            "value": "{{.app.status.operationState.syncResult.revision}}",
+            "short": true
+          }]
+        }]
+
+  # Define triggers
+  trigger.on-deployed: |
+    - description: Application is synced and healthy
+      oncePer: app.status.operationState.syncResult.revision
+      send:
+      - app-deployed
+      when: app.status.operationState.phase in ['Succeeded'] and app.status.health.status == 'Healthy'
+  trigger.on-health-degraded: |
+    - description: Application is not healthy
+      send:
+      - app-health-degraded
+      when: app.status.health.status == 'Degraded'
+  trigger.on-sync-unknown: |
+    - description: Application sync status is unknown
+      send:
+      - app-sync-status-unknown
+      when: app.status.sync.status == 'Unknown'
+  trigger.on-sync-succeeded: |
+    - description: Application sync succeeded
+      oncePer: app.status.operationState.syncResult.revision
+      send:
+      - app-sync-succeeded
+      when: app.status.operationState.phase in ['Succeeded']
+  trigger.on-sync-failed: |
+    - description: Application sync failed
+      send:
+      - app-sync-failed
+      when: app.status.operationState.phase in ['Failed']

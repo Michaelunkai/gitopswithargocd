@@ -1,0 +1,109 @@
+# Monitoring and Alerting Setup
+
+## Prometheus Configuration for ArgoCD
+
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: argocd-exporter
+  namespace: argocd
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: argocd-exporter
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  - namespaces
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - argoproj.io
+  resources:
+  - applications
+  - appprojects
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: argocd-exporter
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: argocd-exporter
+subjects:
+- kind: ServiceAccount
+  name: argocd-exporter
+  namespace: argocd
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-exporter
+  namespace: argocd
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: argocd-exporter
+  template:
+    metadata:
+      labels:
+        app: argocd-exporter
+    spec:
+      serviceAccountName: argocd-exporter
+      containers:
+      - name: argocd-exporter
+        image: quay.io/argoproj/argocd-exporter:latest
+        command:
+        - /usr/local/bin/argocd-exporter
+        args:
+        - --metrics-address=:8080
+        - --telemetry-address=:8081
+        ports:
+        - containerPort: 8080
+          name: metrics
+        - containerPort: 8081
+          name: telemetry
+        env:
+        - name: ARGOCD_EXPORTER_APPLICATIONS_LABELS_INCLUDE
+          value: ".*"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: argocd-exporter
+  namespace: argocd
+  labels:
+    app: argocd-exporter
+spec:
+  ports:
+  - name: metrics
+    port: 8080
+    targetPort: 8080
+    protocol: TCP
+  selector:
+    app: argocd-exporter
+---
+# ServiceMonitor for Prometheus Operator
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: argocd-exporter
+  namespace: argocd
+spec:
+  selector:
+    matchLabels:
+      app: argocd-exporter
+  endpoints:
+  - port: metrics
+    interval: 30s

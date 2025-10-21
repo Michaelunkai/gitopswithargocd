@@ -1,0 +1,16 @@
+[2025-10-21T17:18:35.929Z] WARNING: JIRA client not configured - missing environment variables | Data: {"missing":["JIRA_BASE_URL","JIRA_API_TOKEN"]}
+[2025-10-21T17:18:35.932Z] INFO: Starting JIRA MCP server
+[2025-10-21T17:18:40.919Z] WARNING: JIRA client not configured - missing environment variables | Data: {"missing":["JIRA_BASE_URL","JIRA_API_TOKEN"]}
+[2025-10-21T17:18:40.925Z] INFO: Starting JIRA MCP server
+[2025-10-21T17:38:10.387Z] WARNING: JIRA client not configured - missing environment variables | Data: {"missing":["JIRA_BASE_URL","JIRA_API_TOKEN"]}
+[2025-10-21T17:38:10.393Z] INFO: Starting JIRA MCP server
+[2025-10-21T17:38:10.613Z] WARNING: JIRA client not configured - missing environment variables | Data: {"missing":["JIRA_BASE_URL","JIRA_API_TOKEN"]}
+[2025-10-21T17:38:10.618Z] INFO: Starting JIRA MCP server
+[2025-10-21T18:04:51.336Z] WARNING: JIRA client not configured - missing environment variables | Data: {"missing":["JIRA_BASE_URL","JIRA_API_TOKEN"]}
+[2025-10-21T18:04:51.337Z] WARNING: JIRA client not configured - missing environment variables | Data: {"missing":["JIRA_BASE_URL","JIRA_API_TOKEN"]}
+[2025-10-21T18:04:51.338Z] INFO: Starting JIRA MCP server
+[2025-10-21T18:04:51.351Z] INFO: Starting JIRA MCP server
+[2025-10-21T18:19:42.516Z] WARNING: JIRA client not configured - missing environment variables | Data: {"missing":["JIRA_BASE_URL","JIRA_API_TOKEN"]}
+[2025-10-21T18:19:42.525Z] INFO: Starting JIRA MCP server
+[2025-10-21T18:19:42.543Z] WARNING: JIRA client not configured - missing environment variables | Data: {"missing":["JIRA_BASE_URL","JIRA_API_TOKEN"]}
+[2025-10-21T18:19:42.545Z] INFO: Starting JIRA MCP server

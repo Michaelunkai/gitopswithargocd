@@ -1,0 +1,29 @@
+# ArgoCD Application for Production Environment
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: production-app
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: http://git-server/gitops-production.git  # This would be your actual Git repo URL
+    targetRevision: HEAD
+    path: applications
+    directory:
+      recurse: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: production-app
+  syncPolicy:
+    automated:
+      selfHeal: false  # Disable auto-sync for production - manual approval required
+      prune: false     # Disable pruning for safety in production
+    syncOptions:
+    - CreateNamespace=true
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m

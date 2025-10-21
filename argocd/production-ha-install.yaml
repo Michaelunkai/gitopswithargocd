@@ -1,0 +1,468 @@
+# Production ArgoCD HA Installation with Optimized Resources
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: argocd
+  labels:
+    name: argocd
+---
+# ArgoCD Application Controller with Production Optimizations
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-application-controller
+  namespace: argocd
+spec:
+  replicas: 2  # High availability
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-application-controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: argocd-application-controller
+    spec:
+      serviceAccountName: argocd-application-controller
+      containers:
+      - name: argocd-application-controller
+        image: quay.io/argoproj/argocd:latest
+        command:
+        - argocd-application-controller
+        args:
+        - --status-processors
+        - '20'
+        - --operation-processors
+        - '10'
+        - --app-resync
+        - '180'  # 3 minutes
+        - --self-heal-timeout-seconds
+        - '5'
+        - --repo-server-timeout-seconds
+        - '60'
+        - --enable-metrics
+        - --metrics-addr
+        - :8082
+        - --parallelism-limit
+        - '10'
+        ports:
+        - name: metrics
+          containerPort: 8082
+        env:
+        - name: ARGOCD_CONTROLLER_REPLICAS
+          value: "2"
+        - name: ARGOCD_APPLICATION_CONTROLLER_REPO_SERVER_TLS_ENABLED
+          value: "true"
+        - name: ARGOCD_APPLICATION_CONTROLLER_REPO_SERVER_PLAINTEXT
+          value: "false"
+        - name: ARGOCD_APPLICATION_CONTROLLER_LOGFORMAT
+          value: "json"
+        - name: ARGOCD_APPLICATION_CONTROLLER_LOG_LEVEL
+          value: "info"
+        resources:
+          requests:
+            cpu: 250m
+            memory: 512Mi
+          limits:
+            cpu: 2000m
+            memory: 4Gi
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8082
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8082
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 999
+          fsGroup: 999
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+---
+# ArgoCD Server with Production Optimizations (HA)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-server
+  namespace: argocd
+spec:
+  replicas: 2  # High availability
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: argocd-server
+    spec:
+      serviceAccountName: argocd-server
+      containers:
+      - name: argocd-server
+        image: quay.io/argoproj/argocd:latest
+        command:
+        - argocd-server
+        args:
+        - --staticassets
+        - /shared/app
+        - --dex-server
+        - http://argocd-dex-server:5556
+        - --repo-server
+        - argocd-repo-server:8081
+        - --redis
+        - argocd-redis:6379
+        - --logformat
+        - json
+        - --insecure  # Set to false in production with proper TLS
+        ports:
+        - name: server
+          containerPort: 8080
+        - name: metrics
+          containerPort: 8083
+        env:
+        - name: ARGOCD_SERVER_REPO_SERVER_PLAINTEXT
+          value: "true"
+        - name: ARGOCD_SERVER_DEX_SERVER_PLAINTEXT
+          value: "true"
+        - name: ARGOCD_SERVER_LOG_LEVEL
+          value: "info"
+        - name: ARGOCD_SERVER_LOG_FORMAT
+          value: "json"
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 999
+          fsGroup: 999
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+---
+# ArgoCD Repo Server with Production Optimizations (HA)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-repo-server
+  namespace: argocd
+spec:
+  replicas: 2  # High availability
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-repo-server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: argocd-repo-server
+    spec:
+      serviceAccountName: argocd-repo-server
+      containers:
+      - name: argocd-repo-server
+        image: quay.io/argoproj/argocd:latest
+        command:
+        - argocd-repo-server
+        args:
+        - --redis
+        - argocd-redis:6379
+        - --logformat
+        - json
+        ports:
+        - name: server
+          containerPort: 8081
+        - name: metrics
+          containerPort: 8084
+        env:
+        - name: ARGOCD_REPOSITORY_LOG_LEVEL
+          value: "info"
+        - name: ARGOCD_REPOSITORY_LOG_FORMAT
+          value: "json"
+        - name: ARGOCD_REPO_SERVER_PARALLELISM_LIMIT
+          value: "10"
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8081
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8081
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        volumeMounts:
+        - name: ssh-known-hosts
+          mountPath: /app/config/ssh
+        - name: tls-certs
+          mountPath: /app/config/tls
+        - name: gpg-keys
+          mountPath: /app/config/gpg/source
+        - name: gpg-keyring
+          mountPath: /app/config/gpg/keys
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 999
+          fsGroup: 999
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+      volumes:
+      - name: ssh-known-hosts
+        configMap:
+          name: argocd-ssh-known-hosts-cm
+      - name: tls-certs
+        configMap:
+          name: argocd-tls-certs-cm
+      - name: gpg-keys
+        configMap:
+          name: argocd-gpg-keys-cm
+      - name: gpg-keyring
+        emptyDir: {}
+---
+# ArgoCD Redis with Production Optimizations
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-redis
+  namespace: argocd
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-redis
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: argocd-redis
+    spec:
+      containers:
+      - name: redis
+        image: redis:6.2-alpine
+        args:
+        - --save
+        - ""
+        - --appendonly
+        - "no"
+        ports:
+        - name: redis
+          containerPort: 6379
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 999
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+---
+# ArgoCD Dex Server with Production Optimizations
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-dex-server
+  namespace: argocd
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-dex-server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: argocd-dex-server
+    spec:
+      serviceAccountName: argocd-dex-server
+      containers:
+      - name: dex
+        image: ghcr.io/dexidp/dex:v2.30.0
+        command:
+        - /shared/dex
+        args:
+        - serve
+        - /shared/config.yaml
+        ports:
+        - name: http
+          containerPort: 5556
+        - name: grpc
+          containerPort: 5557
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 999
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+---
+# ArgoCD Application Set Controller
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-applicationset-controller
+  namespace: argocd
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-applicationset-controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: argocd-applicationset-controller
+    spec:
+      serviceAccountName: argocd-applicationset-controller
+      containers:
+      - name: argocd-applicationset-controller
+        image: quay.io/argoproj/argocd-applicationset:latest
+        env:
+        - name: ARGOCD_APPLICATIONSET_CONTROLLER_RATE_LIMIT_PER_WORKFLOW
+          value: "10"
+        - name: ARGOCD_APPLICATIONSET_CONTROLLER_LOG_FORMAT
+          value: "json"
+        - name: ARGOCD_APPLICATIONSET_CONTROLLER_LOG_LEVEL
+          value: "info"
+        - name: ARGOCD_APPLICATIONSET_CONTROLLER_ENABLE_LEADER_ELECTION
+          value: "true"
+        command:
+        - /usr/local/bin/argocd-applicationset-controller
+        args:
+        - --argocd-repo-server
+        - argocd-repo-server:8081
+        - --logformat
+        - json
+        - --dry-run
+        - "false"
+        ports:
+        - name: webhook
+          containerPort: 7000
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 999
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+---
+# ArgoCD Notifications Controller
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+name: argocd-notifications-controller
+namespace: argocd
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-notifications-controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: argocd-notifications-controller
+    spec:
+      serviceAccountName: argocd-notifications-controller
+      containers:
+      - name: controller
+        image: quay.io/argoproj/argocd-notifications:latest
+        env:
+        - name: ARGOCD_NOTIFICATION_CONTROLLER_LOG_FORMAT
+          value: "json"
+        - name: ARGOCD_NOTIFICATION_CONTROLLER_LOG_LEVEL
+          value: "info"
+        command:
+        - argocd-notifications
+        args:
+        - --logformat
+        - json
+        ports:
+        - name: metrics
+          containerPort: 9001
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 999
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL

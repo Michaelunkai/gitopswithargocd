@@ -1,0 +1,40 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: default
+  namespace: argocd
+spec:
+  description: Default project for applications
+  sourceRepos:
+  - '*'
+  destinations:
+  - namespace: '*'
+    server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+  - group: '*'
+    kind: '*'
+  namespaceResourceWhitelist:
+  - group: '*'
+    kind: '*'
+  syncWindows:
+  # Allow syncs to happen anytime for development
+  - kind: allow
+    schedule: "0 0 * * *"
+    duration: 24h
+    # Apply to all applications
+    applications:
+    - "*"
+---
+# Rollback policy configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cmd-params-cm
+  namespace: argocd
+data:
+  # Enable more detailed reconciliation logging 
+  controller.log.level: "info"
+  # Set reconciliation timeout
+  controller.appResyncPeriod: "180"
+  # Enable resource tracking
+  controller.resourceTrackingMethod: "annotation"

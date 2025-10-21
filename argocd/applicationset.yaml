@@ -1,0 +1,43 @@
+# ArgoCD ApplicationSet for Multi-Environment Management
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: multi-env-applications
+  namespace: argocd
+spec:
+  generators:
+  - list:
+      elements:
+      - environment: staging
+        cluster: https://kubernetes.default.svc
+        namespace: staging-app
+        repoURL: http://git-server/gitops-staging.git
+      - environment: production
+        cluster: https://kubernetes.default.svc
+        namespace: production-app
+        repoURL: http://git-server/gitops-production.git
+  template:
+    metadata:
+      name: '{{environment}}-app'
+    spec:
+      project: default
+      source:
+        repoURL: '{{repoURL}}'
+        targetRevision: HEAD
+        path: applications
+        directory:
+          recurse: true
+      destination:
+        server: '{{cluster}}'
+        namespace: '{{namespace}}'
+      syncPolicy:
+        automated:
+          selfHeal: '{{environment}}' == 'staging'  # Only enable self-heal for staging
+        syncOptions:
+        - CreateNamespace=true
+        retry:
+          limit: 5
+          backoff:
+            duration: 5s
+            factor: 2
+            maxDuration: 3m

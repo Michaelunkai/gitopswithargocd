@@ -1,0 +1,144 @@
+# Rollback and failure handling policies
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: default
+  namespace: argocd
+spec:
+  description: Default project for applications with rollback policies
+  sourceRepos:
+  - '*'
+  destinations:
+  - namespace: '*'
+    server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+  - group: '*'
+    kind: '*'
+  namespaceResourceWhitelist:
+  - group: '*'
+    kind: '*'
+  signatureKeys:
+  - keyID: ""
+  orphanedResources:
+    warn: false
+  syncWindows:
+  # Maintenance window where syncs are allowed
+  - kind: allow
+    schedule: "0 0 * * *"
+    duration: 24h
+    applications:
+    - "*"
+---
+# ArgoCD notifications for failure detection
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-notifications-cm
+  namespace: argocd
+data:
+  # Notification templates
+  template.app-deployed: |
+    email:
+      subject: New version of an application {{.app.metadata.name}} is deployed
+    message: |
+      {{if eq .app.status.sync.status "Synced"}}🎉 Application {{.app.metadata.name}} is now running a new version!{{else}}⚠️ Application {{.app.metadata.name}} synchronization failed{{end}}
+      Revision: {{.app.status.operationState.syncResult.revision}}
+    slack:
+      attachments: |
+        [{
+          "title": "{{.app.metadata.name}}",
+          "title_link": "{{.context.argocdUrl}}/applications/{{.app.metadata.name}}",
+          "color": "#18be52",
+          "fields": [
+          {
+            "title": "Sync Status",
+            "value": "{{.app.status.sync.status}}",
+            "short": true
+          },
+          {
+            "title": "Repository",
+            "value": "{{.app.spec.source.repoURL}}",
+            "short": true
+          },
+          {
+            "title": "Revision",
+            "value": "{{.app.status.operationState.syncResult.revision}}",
+            "short": true
+          }
+          ]
+        }]
+  template.app-health-degraded: |
+    message: "Application {{.app.metadata.name}} has degraded"
+    slack:
+      attachments: |-
+        [{
+          "title": "{{.app.metadata.name}}",
+          "title_link": "{{.context.argocdUrl}}/applications/{{.app.metadata.name}}",
+          "color": "#f4c030",
+          "fields": [
+          {
+            "title": "Health Status",
+            "value": "{{.app.status.health.status}}",
+            "short": true
+          },
+          {
+            "title": "Repository",
+            "value": "{{.app.spec.source.repoURL}}",
+            "short": true
+          }
+          ]
+        }]
+  template.app-sync-failed: |
+    message: "Application {{.app.metadata.name}} synchronization failed"
+    slack:
+      attachments: |-
+        [{
+          "title": "{{.app.metadata.name}}",
+          "title_link": "{{.context.argocdUrl}}/applications/{{.app.metadata.name}}",
+          "color": "#E96D76",
+          "fields": [
+          {
+            "title": "Sync Status",
+            "value": "{{.app.status.sync.status}}",
+            "short": true
+          },
+          {
+            "title": "Repository",
+            "value": "{{.app.spec.source.repoURL}}",
+            "short": true
+          },
+          {
+            "title": "Revision",
+            "value": "{{.app.status.operationState.syncResult.revision}}",
+            "short": true
+          }
+          ]
+        }]
+  # Trigger definitions
+  trigger.on-deployed: |
+    - description: Application is synchronized and healthy
+      when: app.status.operationState.phase in ['Succeeded'] and app.status.health.status == 'Healthy'
+      send: [app-deployed]
+  trigger.on-health-degraded: |
+    - description: Application is out of sync
+      when: app.status.operationState.phase in ['Succeeded'] and app.status.health.status == 'Degraded'
+      send: [app-health-degraded]
+  trigger.on-sync-failed: |
+    - description: Application syncing has failed
+      when: app.status.operationState.phase in ['Failed'] and app.status.sync.status == 'OutOfSync'
+      send: [app-sync-failed]
+---
+# ArgoCD Notifications Controller Configuration
+apiVersion: v1
+kind: Secret
+metadata:
+  name: argocd-notifications-secret
+  namespace: argocd
+stringData:
+  # Slack token configuration (replace with your actual token)
+  slack-token: ""
+  # Email configuration
+  email-host: smtp.gmail.com
+  email-port: "587"
+  email-username: ""
+  email-password: ""

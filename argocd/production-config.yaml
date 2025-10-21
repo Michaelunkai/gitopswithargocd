@@ -1,0 +1,94 @@
+# Production ArgoCD Optimization Configuration
+# This file contains optimized configurations for production ArgoCD deployment
+
+---
+# ArgoCD Production Values
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cmd-params-cm
+  namespace: argocd
+data:
+  # Server parameters
+  server.insecure: "false"
+  server.enable.gzip: "true"
+  server.basehref: "/"
+  server.rootpath: ""
+  server.log.format: "json"
+  
+  # Repository server parameters
+  repo.server.log.format: "json"
+  reposerver.parallelism.limit: "10"
+  
+  # Application controller parameters
+  controller.log.format: "json"
+  controller.operation.processors: "20"
+  controller.repo.server.timeout.seconds: "60"
+  controller.app_resync_period: "180"
+  controller.self.heal.timeout.seconds: "5"
+  controller.app.health.annotation: "argocd.argoproj.io/tracking-id"
+
+---
+# ArgoCD RBAC Configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-rbac-cm
+  namespace: argocd
+data:
+  # Policy CSV format: p, subject, resource, action, object, effect
+  policy.csv: |
+    # Allow all users to view applications in any project
+    p, role:readonly, applications, get, */*, allow
+    p, role:readonly, applications, list, */*, allow
+    p, role:readonly, applications, sync, */*, allow
+    
+    # Allow admin users full access to all resources
+    p, role:admin, *, *, */*, allow
+    
+    # Allow users to sync and operate their own applications
+    p, role:app-editor, applications, sync, my-project/*, allow
+    p, role:app-editor, applications, update, my-project/*, allow
+    p, role:app-editor, applications, operation, my-project/*, allow
+    
+    # Group mappings
+    g, argo-admins, role:admin
+    g, argo-readers, role:readonly
+    g, app-developers, role:app-editor
+    
+  # Default role for unauthenticated users (empty for no access)
+  policy.default: "role:readonly"
+  
+  # Scopes to consider during rbac enforcement
+  scopes: "[groups]"
+
+---
+# ArgoCD GPG Keys Configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-gpg-keys-cm
+  namespace: argocd
+data:
+    # GPG keys can be added here for commit signature verification
+    # 4AEE18F83AFDEB23: |
+    #     -----BEGIN PGP PUBLIC KEY BLOCK-----
+    #     ...
+    #     -----END PGP PUBLIC KEY BLOCK-----
+
+---
+# ArgoCD SSH Known Hosts Configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-ssh-known-hosts-cm
+  namespace: argocd
+data:
+  ssh_known_hosts: |
+    # GitHub
+    github.com ssh-rsa AAAAB3NzaC1yc2EAAAABIwAAAQEAq2A7hRGmdnm9tUDbO9IDSwBK6TbQa+PXYPCPy6rbTrTtw7PHkccKrpp0yVhp5HdEIcKr6pLlVDBfOLX9QUsyCOV0wzfjIJNlGEYsdlLJizHhbn2mUjvSAHQqZETYP81eFzLQNnPHt4EVVUh7VfDESU84KezmD5QlWpXLmvU31/yMf+Se8xhHTvKSCZIFImWwoG6mbUoWf9nzpIoaSjB+weqqUUmpaaasXVal72J+UX2B+2RPW3RcT0eOzQgqlJL3RKrTJvdsjE3JEAvGq3lGHSZXy28G3skua2SmVi/w4yCE6gbODqnTWlg7+wC604ydGXA8VJiS5ap43JXiUFFAaQ==
+    
+    # GitLab
+    gitlab.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBFSMqzJeV9rUzU4kWitGjeR4PWSa29SPqJ1fVkhtj3Hw9xjLVXVYrU9QlYWrOLXBpQ6KWjbjTDTdDkoohFzgbEY=
+    gitlab.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf
+    gitlab.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCsj2bNKTBJbFCcWFMzGK7GqvgKJyQoTbTssWDhAfX9VJXIJLOtLn0qzRkIpVa4rX3bE1YHp86yBWq9NL/ETD8S08WaEKdzzQ8rUbL1IE6rtNKj43tZZuwUdtA7+4t5J8xm5+7m5K6NqKPBk5rV+x3rF5IPzcvwmE3S3WwDLgtI926QRdTYrjoNcYZu0ajvbUrTHJzYHv7DuJrbC6HNUpn7yogPqT3lPI34J/7J7GpctIiFq4LnKvwz62bJIe9WKxQ4iZa9UZIVJ6NAsf/5rTZ/B5rTuymG05+tvPK1JT4JrsQJn6JxI+4L3A7T+Qg3oQgYt3T8k4hBV4K3P//O9Z

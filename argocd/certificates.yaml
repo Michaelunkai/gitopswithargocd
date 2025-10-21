@@ -1,0 +1,64 @@
+# ArgoCD ConfigMap for server settings
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cmd-params-cm
+  namespace: argocd
+data:
+  # Disable insecure mode (enable TLS)
+  server.insecure: "false"
+  # Enable audit logging
+  server.audit.enabled: "true"
+---
+# ArgoCD secret for admin password (initial)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: argocd-secret
+  namespace: argocd
+type: Opaque
+stringData:
+  # Initial admin password (should be changed after first login)
+  admin.password: "$2a$10$abc123"  # bcrypt hash placeholder - will be auto-generated on first run
+  # Session secret
+  server.secretkey: "somerandomsessionkey123456789012345"
+---
+# ArgoCD settings for security
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cmd-params-cm
+  namespace: argocd
+data:
+  # Enable admin user by default
+  users.anonymous.enabled: "false"
+  # Enable local admin user
+  admin.enabled: "true"
+---
+# ArgoCD dex configuration (for SSO)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-dex-cmd-params-cm
+  namespace: argocd
+data:
+  config.yaml: |
+    issuer: https://argocd.example.com/api/dex
+    storage:
+      type: kubernetes
+      config:
+        inCluster: true
+    web:
+      http: 0.0.0.0:5556
+    grpc:
+      addr: 0.0.0.0:5557
+    expiry:
+      signingKeys: 6h
+      idTokens: 6h
+      refreshTokens: 6h
+    staticClients:
+    - id: argo-cd
+      name: Argo CD
+      secret: argo-cd-secret
+      redirectURIs:
+      - https://argocd.example.com/auth/callback

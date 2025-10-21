@@ -1,0 +1,244 @@
+# Complete Alertmanager configuration for ArgoCD
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertmanager-config
+  namespace: argocd
+data:
+  alertmanager.yml: |
+    global:
+      # The smarthost and SMTP sender used for mail notifications
+      smtp_smarthost: 'smtp.gmail.com:587'
+      smtp_from: 'argocd-alerts@example.com'
+      smtp_auth_username: 'your-email@gmail.com'
+      smtp_auth_password: 'your-app-password'
+      # Slack webhook URL for notifications
+      slack_api_url: 'https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK'
+
+    # The directory from which notification templates are read.
+    templates:
+    - '/etc/alertmanager/templates/*.tmpl'
+
+    # The root route on which each incoming alert enters.
+    route:
+      # The labels by which incoming alerts are grouped together. For example,
+      # multiple alerts coming in for cluster=A and alertname=LatencyHigh would
+      # be batched into a single group.
+      group_by: ['alertname', 'cluster', 'service', 'severity']
+
+      # When a new group of alerts is created by an incoming alert, wait at
+      # least 'group_wait' to send the initial notification.
+      # This way ensures that you get multiple alerts for the same group that start
+      # firing shortly after another are batched together on the first
+      # notification.
+      group_wait: 30s
+
+      # When the first notification was sent, wait 'group_interval' to send a batch
+      # of new alerts that started firing for that group.
+      group_interval: 5m
+
+      # If an alert has successfully been sent (group's timeout period elapses), wait
+      # 'repeat_interval' to resend them.
+      repeat_interval: 12h
+
+      # A default receiver
+      receiver: default-receiver
+
+      # All the above attributes are inherited by all child routes and can
+      # overwritten on each.
+      routes:
+      # This routes performs a regular label match for severity=slack.
+      - match:
+          severity: critical
+        receiver: slack-notifications
+        group_wait: 10s
+        repeat_interval: 1h
+
+      - match:
+          severity: warning
+        receiver: slack-notifications
+        repeat_interval: 2h
+
+      # This route handles alerts for argocd-specific issues
+      - match:
+          alertname: ArgoCDSyncStatus
+        receiver: argocd-notifications
+        repeat_interval: 1h
+
+      - match:
+          alertname: ArgoCDHealthStatus
+        receiver: argocd-notifications
+        repeat_interval: 1h
+
+      - match:
+          alertname: ArgoCDControllerHighMemory
+        receiver: argocd-notifications
+        repeat_interval: 30m
+
+      - match:
+          alertname: ArgoCDControllerHighCPU
+        receiver: argocd-notifications
+        repeat_interval: 30m
+
+      # This route handles alerts for deployment rollouts
+      - match:
+          alertname: ArgoCDDeploymentRolloutStuck
+        receiver: deployment-notifications
+        repeat_interval: 1h
+
+    # Inhibition rules allow to mute a set of alerts given that another alert is
+    # firing.
+    # In this case, the 'ArgoCDHealthStatus' is muted if the 'ArgoCDSyncStatus' is already firing
+    inhibit_rules:
+    - source_match:
+        severity: 'critical'
+      target_match:
+        severity: 'warning'
+      # Apply inhibition if the alertname is the same.
+      equal: ['alertname', 'cluster', 'service']
+
+    receivers:
+    - name: 'default-receiver'
+      email_configs:
+      - to: 'admin@example.com'
+        send_resolved: true
+        headers:
+          Subject: '[ArgoCD Alert] {{ .CommonLabels.alertname }}'
+      slack_configs:
+      - channel: '#argocd-alerts'
+        send_resolved: true
+        title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}'
+        text: >-
+          {{ range .Alerts }}
+            *Application:* {{ .Labels.name }}  
+            *Namespace:* {{ .Labels.namespace }}  
+            *Severity:* {{ .Labels.severity }}  
+            *Description:* {{ .Annotations.description }}  
+            *Details:* {{ .Labels | join "," }}
+          {{ end }}
+
+    - name: 'slack-notifications'
+      slack_configs:
+      - channel: '#argocd-alerts'
+        send_resolved: true
+        title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}'
+        text: >-
+          {{ range .Alerts }}
+            *Application:* {{ .Labels.name }}  
+            *Namespace:* {{ .Labels.namespace }}  
+            *Severity:* {{ .Labels.severity }}  
+            *Description:* {{ .Annotations.description }}  
+            *Details:* {{ .Labels | join "," }}
+          {{ end }}
+        icon_url: https://avatars3.githubusercontent.com/u/30269780?s=200&v=4
+
+    - name: 'argocd-notifications'
+      slack_configs:
+      - channel: '#argocd-alerts'
+        send_resolved: true
+        title: '[{{ .Status | toUpper }}] ArgoCD {{ .CommonLabels.alertname }}'
+        text: >-
+          {{ range .Alerts }}
+            *Application:* {{ .Labels.name }}  
+            *Namespace:* {{ .Labels.namespace }}  
+            *Severity:* {{ .Labels.severity }}  
+            *Description:* {{ .Annotations.description }}  
+            *Details:* {{ .Labels | join "," }}
+          {{ end }}
+        icon_url: https://avatars3.githubusercontent.com/u/30269780?s=200&v=4
+
+    - name: 'deployment-notifications'
+      slack_configs:
+      - channel: '#deployment-alerts'
+        send_resolved: true
+        title: '[{{ .Status | toUpper }}] Deployment {{ .CommonLabels.alertname }}'
+        text: >-
+          {{ range .Alerts }}
+            *Deployment:* {{ .Labels.deployment }}  
+            *Namespace:* {{ .Labels.namespace }}  
+            *Severity:* {{ .Labels.severity }}  
+            *Description:* {{ .Annotations.description }}  
+          {{ end }}
+        icon_url: https://avatars3.githubusercontent.com/u/30269780?s=200&v=4
+---
+# Alertmanager deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alertmanager
+  namespace: argocd
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: alertmanager
+  template:
+    metadata:
+      labels:
+        app: alertmanager
+    spec:
+      containers:
+      - name: alertmanager
+        image: prom/alertmanager:latest
+        args:
+          - '--config.file=/etc/alertmanager/alertmanager.yml'
+          - '--storage.path=/alertmanager'
+        ports:
+        - name: http
+          containerPort: 9093
+        volumeMounts:
+        - name: config-volume
+          mountPath: /etc/alertmanager
+        - name: templates-volume
+          mountPath: /etc/alertmanager/templates
+        - name: storage-volume
+          mountPath: /alertmanager
+        resources:
+          requests:
+            cpu: 100m
+            memory: 100Mi
+          limits:
+            cpu: 500m
+            memory: 500Mi
+      volumes:
+      - name: config-volume
+        configMap:
+          name: alertmanager-config
+      - name: templates-volume
+        configMap:
+          name: alert-templates
+      - name: storage-volume
+        emptyDir: {}
+---
+# Alertmanager service
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager
+  namespace: argocd
+  labels:
+    app: alertmanager
+spec:
+  ports:
+  - name: http
+    port: 9093
+    targetPort: 9093
+    protocol: TCP
+  selector:
+    app: alertmanager
+  type: ClusterIP
+---
+# Alert templates
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alert-templates
+  namespace: argocd
+data:
+  default.tmpl: |
+    {{ define "__alertmanager" }}AlertManager{{ end }}
+    {{ define "__alertmanager_url" }}{{ .ExternalURL }}/#/alerts?receiver={{ .Receiver | urlquery }}{{ end }}
+    {{ define "__subject" }}[{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}] {{ .GroupLabels.app | default .GroupLabels.alertname }}{{ end }}
+    {{ define "__description" }}{{ end }}
+    {{ define "__text_alert_list" }}{{ range . }}{{ template "__text_alert_v2" . }}{{ end }}{{ end }}
+    {{ define "__text_alert_v2" }}{{ .Annotations.summary }}{{ if .Labels.severity }}[{{ .Labels.severity }}]{{ end }}{{ end }}

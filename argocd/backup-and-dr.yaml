@@ -1,0 +1,226 @@
+# Backup and Disaster Recovery Procedures for ArgoCD
+---
+# ArgoCD Backup CronJob
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: argocd-backup
+  namespace: argocd
+spec:
+  schedule: "0 2 * * *"  # Daily at 2 AM
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          serviceAccountName: argocd-backup
+          containers:
+          - name: argocd-backup
+            image: alpine:latest
+            command:
+            - /bin/sh
+            - -c
+            - |
+              # Create backup directory
+              mkdir -p /backup/$(date +%Y-%m-%d)
+              
+              # Install kubectl
+              apk add --no-cache curl
+              curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+              install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl
+              
+              # Backup ArgoCD resources
+              kubectl get applications -n argocd -o yaml > /backup/$(date +%Y-%m-%d)/applications.yaml
+              kubectl get appprojects -n argocd -o yaml > /backup/$(date +%Y-%m-%d)/appprojects.yaml
+              kubectl get secrets -n argocd -l argocd.argoproj.io/secret-type -o yaml > /backup/$(date +%Y-%m-%d)/secrets.yaml
+              kubectl get configmaps -n argocd -o yaml > /backup/$(date +%Y-%m-%d)/configmaps.yaml
+              
+              # Compress backup
+              cd /backup && tar -czf argocd-backup-$(date +%Y-%m-%d).tar.gz $(date +%Y-%m-%d)
+              
+              # Upload to S3 (example - configure your S3 details)
+              # aws s3 cp /backup/argocd-backup-$(date +%Y-%m-%d).tar.gz s3://your-backup-bucket/argocd/
+              
+              # Optional: Cleanup old backups (keep last 7 days)
+              find /backup -name "*.tar.gz" -mtime +7 -delete
+            volumeMounts:
+            - name: backup-storage
+              mountPath: /backup
+          volumes:
+          - name: backup-storage
+            persistentVolumeClaim:
+              claimName: argocd-backup-pvc
+          restartPolicy: OnFailure
+---
+# PersistentVolumeClaim for backup storage
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: argocd-backup-pvc
+  namespace: argocd
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+# ServiceAccount for backup operations
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: argocd-backup
+  namespace: argocd
+---
+# Backup Role
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: argocd-backup-role
+  namespace: argocd
+rules:
+- apiGroups: ["argoproj.io"]
+  resources: ["applications", "appprojects"]
+  verbs: ["get", "list"]
+- apiGroups: [""]
+  resources: ["secrets", "configmaps"]
+  verbs: ["get", "list"]
+---
+# Backup RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: argocd-backup-rolebinding
+  namespace: argocd
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: argocd-backup-role
+subjects:
+- kind: ServiceAccount
+  name: argocd-backup
+  namespace: argocd
+---
+# ArgoCD Disaster Recovery Documentation
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-disaster-recovery-docs
+  namespace: argocd
+data:
+  README.md: |
+    # ArgoCD Disaster Recovery Procedures
+    
+    ## Overview
+    This document outlines the procedures to recover ArgoCD in case of a disaster or cluster failure.
+    
+    ## Pre-requisites
+    - Access to backup files
+    - Valid ArgoCD manifests
+    - Sufficient cluster resources
+    - Appropriate RBAC permissions
+    
+    ## Recovery Steps
+    
+    ### 1. Restore ArgoCD Installation
+    ```bash
+    # Apply ArgoCD base installation
+    kubectl apply -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+    ```
+    
+    ### 2. Restore Custom Configurations
+    ```bash
+    # Apply any custom configurations (RBAC, ConfigMaps, etc.)
+    kubectl apply -f production-config.yaml
+    kubectl apply -f production-security.yaml
+    ```
+    
+    ### 3. Restore Backup Data
+    ```bash
+    # Extract backup files
+    tar -xzf argocd-backup-YYYY-MM-DD.tar.gz
+    
+    # Apply saved applications and projects
+    kubectl apply -f applications.yaml -n argocd
+    kubectl apply -f appprojects.yaml -n argocd
+    
+    # Apply saved secrets (repositories, certificates, etc.)
+    kubectl apply -f secrets.yaml -n argocd
+    ```
+    
+    ### 4. Verification
+    ```bash
+    # Check ArgoCD pods status
+    kubectl get pods -n argocd
+    
+    # Verify applications are syncing
+    argocd app list
+    
+    # Check for any sync issues
+    argocd app get <app-name>
+    ```
+    
+    ## Testing Recovery Procedures
+    Regularly test recovery procedures in a non-production environment:
+    1. Create a test backup
+    2. Destroy the test environment
+    3. Perform recovery procedures
+    4. Verify all applications are working as expected
+    
+    ## Additional Notes
+    - Ensure backups are stored in a separate location from the cluster
+    - Regularly verify backup integrity
+    - Test recovery procedures periodically
+    - Update recovery documentation when configuration changes
+---
+# ArgoCD Health Check Configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-health-checks
+  namespace: argocd
+data:
+  health-checks.sh: |
+    #!/bin/bash
+    # ArgoCD Health Check Script
+    
+    # Check if ArgoCD components are running
+    echo "Checking ArgoCD components..."
+    
+    # Check controller
+    CONTROLLER_STATUS=$(kubectl get pods -n argocd -l app.kubernetes.io/name=argocd-application-controller -o jsonpath='{.items[0].status.phase}')
+    if [ "$CONTROLLER_STATUS" != "Running" ]; then
+      echo "ERROR: ArgoCD Application Controller is not running"
+      exit 1
+    fi
+    
+    # Check server
+    SERVER_STATUS=$(kubectl get pods -n argocd -l app.kubernetes.io/name=argocd-server -o jsonpath='{.items[0].status.phase}')
+    if [ "$SERVER_STATUS" != "Running" ]; then
+      echo "ERROR: ArgoCD Server is not running"
+      exit 1
+    fi
+    
+    # Check repo server
+    REPO_STATUS=$(kubectl get pods -n argocd -l app.kubernetes.io/name=argocd-repo-server -o jsonpath='{.items[0].status.phase}')
+    if [ "$REPO_STATUS" != "Running" ]; then
+      echo "ERROR: ArgoCD Repo Server is not running"
+      exit 1
+    fi
+    
+    # Check application sync status
+    echo "Checking application sync status..."
+    OUT_OF_SYNC_APPS=$(argocd app list --query 'status.sync.status==OutOfSync' --output json | jq length)
+    if [ "$OUT_OF_SYNC_APPS" -gt 0 ]; then
+      echo "WARNING: $OUT_OF_SYNC_APPS applications are out of sync"
+    fi
+    
+    # Check application health status
+    echo "Checking application health status..."
+    DEGRADED_APPS=$(argocd app list --query 'status.health.status==Degraded' --output json | jq length)
+    if [ "$DEGRADED_APPS" -gt 0 ]; then
+      echo "ERROR: $DEGRADED_APPS applications are in degraded state"
+      exit 1
+    fi
+    
+    echo "All ArgoCD components are healthy"
+    exit 0

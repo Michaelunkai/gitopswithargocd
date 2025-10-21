@@ -1,0 +1,87 @@
+# Backup and Rollback Mechanisms
+
+## Automated Rollback Configuration
+
+# ArgoCD Rollback Configuration
+# This configuration defines how ArgoCD should handle rollbacks when deployments fail
+
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: rollback-project
+  namespace: argocd
+spec:
+  sourceRepos:
+  - '*'
+  destinations:
+  - namespace: '*'
+    server: https://kubernetes.default.svc
+  # Enable automatic sync policy with pruning and self-healing
+  syncWindows:
+  - kind: allow
+    schedule: "* * * * *"
+    duration: 24h
+    applications: ["*"]
+  # Rollback configuration
+  clusterResourceWhitelist:
+  - group: '*'
+    kind: '*'
+
+---
+# Example Application with rollback configuration
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: my-app-with-rollback
+  namespace: argocd
+spec:
+  project: rollback-project
+  source:
+    repoURL: https://github.com/your-org/staging-configs.git
+    targetRevision: HEAD
+    path: applications/app1/overlays/staging
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: my-app-staging
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    # Retry failed syncs with backoff
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+
+## Manual Rollback Script
+
+#!/bin/bash
+# rollback.sh - Script to perform manual rollbacks
+
+set -e
+
+if [ -z "$1" ] || [ -z "$2" ]; then
+    echo "Usage: $0 <application-name> <revision>"
+    echo "Example: $0 my-app-staging HEAD~1"
+    exit 1
+fi
+
+APP_NAME=$1
+REVISION=$2
+
+echo "Rolling back application $APP_NAME to revision $REVISION..."
+
+# Get current commit hash if revision is relative
+if [[ $REVISION == HEAD* ]]; then
+    # Need to get the specific commit hash from the repo
+    echo "Resolving relative revision $REVISION to commit hash..."
+    # This would require access to the git repo to resolve the hash
+    # For now, we'll assume a full commit hash was provided
+fi
+
+# Use argocd CLI to rollback
+argocd app rollback $APP_NAME --revision $REVISION
+
+echo "Rollback initiated. Check status with: argocd app get $APP_NAME"

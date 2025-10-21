@@ -1,0 +1,76 @@
+# ArgoCD Helm values for production use
+global:
+  image:
+    repository: quay.io/argoproj/argocd
+    tag: v2.9.0
+    imagePullPolicy: IfNotPresent
+
+configs:
+  # Configure RBAC policies
+  rbac:
+    policy.default: role:readonly
+    policy.csv: |
+      p, role:org-admin, applications, *, */*, allow
+      p, role:org-admin, clusters, get, *, allow
+      p, role:org-admin, repositories, get, *, allow
+      p, role:org-admin, exec, create, */*, deny
+      g, your-org-admin-group, role:org-admin
+    scopes: "[email, groups]"
+
+# Enable high availability
+redis:
+  enabled: true
+  auth: {}
+  cluster:
+    enabled: true
+    slaveCount: 1
+  master:
+    persistence:
+      enabled: false
+  slave:
+    persistence:
+      enabled: false
+
+# ArgoCD server configuration
+server:
+  name: server
+  replicas: 2
+  service:
+    type: LoadBalancer  # Change as needed
+  ingress:
+    enabled: true
+    hostname: argocd.example.com  # Replace with your domain
+    ingressClassName: nginx
+    tls: true
+  certificate:
+    enabled: true
+    domain: argocd.example.com  # Replace with your domain
+    issuer:
+      kind: ClusterIssuer
+      name: letsencrypt-prod
+
+# Application controller configuration
+applicationSet:
+  enabled: true
+  replicaCount: 2
+  webhook:
+    server:
+      ingress:
+        enabled: true
+        hostname: argocd.example.com  # Replace with your domain
+        ingressClassName: nginx
+        tls: true
+
+# Repo server configuration
+repoServer:
+  replicas: 2
+
+# Notifications configuration
+notifications:
+  enabled: true
+  secret:
+    create: true
+  notifiers:
+    service.slack: |
+      token: $slack/token
+      username: ArgoCD

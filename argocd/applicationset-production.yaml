@@ -1,0 +1,37 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: production-applications
+  namespace: argocd
+spec:
+  generators:
+  - git:
+      repoURL: https://github.com/example/production-repo
+      revision: HEAD
+      directories:
+      - path: "applications/*"
+  template:
+    metadata:
+      name: '{{path.basename}}-production'
+    spec:
+      project: default
+      source:
+        repoURL: https://github.com/example/production-repo
+        targetRevision: HEAD
+        path: '{{path}}'
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{path.basename}}-production'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+        - CreateNamespace=true
+        - ApplyOutOfSyncOnly=true
+        retry:
+          limit: 3
+          backoff:
+            duration: 10s
+            factor: 2
+            maxDuration: 5m

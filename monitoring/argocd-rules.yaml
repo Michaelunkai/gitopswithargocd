@@ -1,0 +1,55 @@
+# ArgoCD Prometheus rules
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: argocd-rules
+  namespace: argocd
+spec:
+  groups:
+  - name: argocd.rules
+    rules:
+    - alert: ArgoAppMissing
+      expr: |
+        absent(argocd_app_info)
+      for: 1m
+      labels:
+        severity: critical
+      annotations:
+        summary: "ArgoCD applications missing"
+        description: "ArgoCD is not monitoring any applications"
+    - alert: ArgoAppNotSynced
+      expr: |
+        argocd_app_info{sync_status!="Synced"} == 1
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Application {{ $labels.name }} is out of sync"
+        description: "Application {{ $labels.name }} is not in sync with Git"
+    - alert: ArgoAppNotHealthy
+      expr: |
+        argocd_app_info{health_status!="Healthy"} == 1
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Application {{ $labels.name }} is not healthy"
+        description: "Application {{ $labels.name }} is not in a healthy state"
+    - alert: ArgoCDControllerHighOperationSyncRate
+      expr: |
+        avg(rate(argocd_app_sync_total[5m])) BY (namespace) > 20
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: "ArgoCD controller high operation sync rate"
+        description: "ArgoCD controller is performing many sync operations"
+    - alert: ArgoCDControllerSyncRequeueRate
+      expr: |
+        avg(rate(argocd_app_requeuing[5m])) BY (namespace) > 1
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: "ArgoCD controller high requeue rate"
+        description: "ArgoCD controller is requeuing many operations"

@@ -1,0 +1,55 @@
+# Prometheus Alerting Rules for ArgoCD
+
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: argocd-rules
+  namespace: argocd
+spec:
+  groups:
+  - name: argocd
+    rules:
+    - alert: ArgoCDSyncStatus
+      expr: argocd_app_sync_status{sync_status!="Synced"} == 1
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: "ArgoCD Application {{ $labels.name }} is out of sync"
+        description: "The application {{ $labels.name }} in namespace {{ $labels.namespace }} has been out of sync for more than 5 minutes."
+        
+    - alert: ArgoCDHealthStatus
+      expr: argocd_app_health_status{health_status!="Healthy"} == 1
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: "ArgoCD Application {{ $labels.name }} is unhealthy"
+        description: "The application {{ $labels.name }} in namespace {{ $labels.namespace }} has been unhealthy for more than 5 minutes."
+        
+    - alert: ArgoCDControllerHighMemory
+      expr: process_resident_memory_bytes{job="argocd-application-controller-metrics"} / 1024 / 1024 > 1000
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: "ArgoCD controller using high memory"
+        description: "The ArgoCD application controller is using more than 1GB of memory."
+        
+    - alert: ArgoCDControllerHighCPU
+      expr: rate(process_cpu_seconds_total{job="argocd-application-controller-metrics"}[5m]) > 0.8
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: "ArgoCD controller using high CPU"
+        description: "The ArgoCD application controller is using more than 80% CPU over 5 minutes."
+        
+    - alert: ArgoCDDeploymentRolloutStuck
+      expr: kube_deployment_status_replicas_updated{deployment=~"my-app-.*"} != kube_deployment_status_replicas{deployment=~"my-app-.*"}
+      for: 10m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Deployment rollout stuck for {{ $labels.deployment }}"
+        description: "The deployment {{ $labels.deployment }} has not completed its rollout in 10 minutes."
